@@ -18,7 +18,9 @@ import {
   alertDetailsTable,
   sendAdminAlertEmail,
   sendDamageDepositAuthNotification,
+  sendDepositDeclinedGraceEmail,
 } from '../app/lib/email';
+import { createCardUpdateToken, getSelfCancelSecret } from './self-cancel-token';
 import {
   classifyStripeError,
   classifyUnsuccessfulIntent,
@@ -49,9 +51,12 @@ import {
  * every email carries a Resend idempotency key.
  */
 
+export const DEPOSIT_GRACE_PREFIX = 'grace_notified:';
+
 export type DepositHoldOutcome =
   | 'authorized'
   | 'skipped'
+  | 'declined_grace_notified'
   | 'declined_cancelled'
   | 'declined_autocancel_off'
   | 'declined_cancel_failed'
@@ -175,9 +180,9 @@ async function handleRenterDecline(
   };
 
   if (failure.paymentIntentId) await cancelIntentQuietly(stripe, failure.paymentIntentId);
-  await recordDamageDepositAttempt(b.id, describeFailure(failure), account);
 
   if (!isAutoCancelEnabled()) {
+    await recordDamageDepositAttempt(b.id, describeFailure(failure), account);
     await sendAdminAlertEmail({
       subject: `⚠️ Deposit hold DECLINED – ${b.booking_ref} (auto-cancel is OFF)`,
       html:
@@ -189,6 +194,58 @@ async function handleRenterDecline(
     });
     return { ...base, outcome: 'declined_autocancel_off' };
   }
+
+  // 24-hour self-service card update grace period on FIRST decline when event
+  // is still at least a day away. On the next daily run (~24h later), if the
+  // renter has not updated their card (or the event is today), auto-cancel runs.
+  const alreadyGraceNotified =
+    typeof b.damage_deposit_last_error === 'string' &&
+    b.damage_deposit_last_error.startsWith(DEPOSIT_GRACE_PREFIX);
+  const tokenSecret = getSelfCancelSecret();
+  if (!alreadyGraceNotified && b.selected_date > ctx.today && tokenSecret) {
+    const token = createCardUpdateToken(
+      { bookingId: b.id, bookingRef: b.booking_ref, email: b.customer_email },
+      tokenSecret
+    );
+    const updateUrl = `https://www.caphillhall.ca/my-bookings?updateCard=${encodeURIComponent(token)}`;
+
+    await recordDamageDepositAttempt(
+      b.id,
+      `${DEPOSIT_GRACE_PREFIX}${ctx.today} | ${describeFailure(failure)}`,
+      account
+    );
+
+    const graceEmail = await sendDepositDeclinedGraceEmail(
+      {
+        customerName: b.customer_name,
+        customerEmail: b.customer_email,
+        bookingRef: b.booking_ref,
+        eventDate: b.selected_date,
+        depositAmount: Number(b.damage_deposit_amount),
+        updateUrl,
+      },
+      { idempotencyKey: `deposit-grace:${b.id}:${ctx.today}` }
+    );
+
+    await sendAdminAlertEmail({
+      subject: `⚠️ Deposit hold declined — 24h card-update grace started – ${b.booking_ref} (${b.selected_date})`,
+      html:
+        `<h2>Damage-deposit hold declined — 24-hour card update window</h2>` +
+        `<p>First decline for this booking. Sent the renter a 24-hour self-service card update link instead of cancelling immediately. ` +
+        `If the hold is still declined on tomorrow's run, the booking will auto-cancel with no refund.</p>` +
+        alertDetailsTable([
+          ...bookingRows(b),
+          ...failureRows(failure, account),
+          ['Renter 24h update email', graceEmail.success ? 'sent' : `FAILED: ${graceEmail.error}`],
+        ]),
+      idempotencyKey: `deposit-grace-admin:${b.id}:${ctx.today}`,
+    });
+
+    console.log(`⏳ ${b.booking_ref} deposit declined (${failure.code}) — 24h card-update grace email sent`);
+    return { ...base, outcome: 'declined_grace_notified' };
+  }
+
+  await recordDamageDepositAttempt(b.id, describeFailure(failure), account);
 
   let result;
   try {
