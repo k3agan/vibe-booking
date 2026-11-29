@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { loadStripe } from '@stripe/stripe-js';
+import { formatLocalDateOnly } from '@/lib/date-display';
 import {
   Elements,
   CardElement,
@@ -84,6 +85,13 @@ function PaymentForm({ formData, calculatedPrice, onPaymentSuccess, damageDeposi
     try {
       console.log('Creating payment intent for amount:', calculatedPrice);
       
+      const serializedBookingData = {
+        ...formData,
+        selectedDate: formData.selectedDate instanceof Date
+          ? formatLocalDateOnly(formData.selectedDate)
+          : formData.selectedDate,
+      };
+
       // Create payment intent
       const response = await fetch('/api/create-payment-intent', {
         method: 'POST',
@@ -92,7 +100,7 @@ function PaymentForm({ formData, calculatedPrice, onPaymentSuccess, damageDeposi
         },
         body: JSON.stringify({
           amount: calculatedPrice,
-          bookingData: formData,
+          bookingData: serializedBookingData,
         }),
       });
 
@@ -125,7 +133,7 @@ function PaymentForm({ formData, calculatedPrice, onPaymentSuccess, damageDeposi
           },
           body: JSON.stringify({
             paymentIntentId: paymentIntent.id,
-            bookingData: formData,
+            bookingData: serializedBookingData,
             quotedDamageDepositAmount: damageDepositAmount,
           }),
         });
@@ -277,7 +285,7 @@ export default function BookNowPage() {
           // Same field values (and Date serialization) that /api/payment-success receives.
           body: JSON.stringify({
             bookingData: {
-              selectedDate: formData.selectedDate,
+              selectedDate: formData.selectedDate ? formatLocalDateOnly(formData.selectedDate) : null,
               startTime: formData.startTime,
               bookingType: formData.bookingType,
               duration: formData.duration,
@@ -437,7 +445,7 @@ export default function BookNowPage() {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          selectedDate: formData.selectedDate?.toISOString().split('T')[0],
+          selectedDate: formData.selectedDate ? formatLocalDateOnly(formData.selectedDate) : undefined,
           startTime: formData.startTime,
           duration: formData.duration,
           bookingType: formData.bookingType,
@@ -513,7 +521,7 @@ export default function BookNowPage() {
     
     // Track purchase conversion
     const daysUntilEvent = formData.selectedDate ? 
-      calculateDaysUntilEvent(formData.selectedDate.toISOString().split('T')[0]) : 0;
+      calculateDaysUntilEvent(formatLocalDateOnly(formData.selectedDate)) : 0;
     
     trackPurchase(ref, calculatedPrice, 'CAD', {
       event_type: formData.eventType,
@@ -542,7 +550,10 @@ export default function BookNowPage() {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            bookingData: formData,
+            bookingData: {
+              ...formData,
+              selectedDate: formData.selectedDate ? formatLocalDateOnly(formData.selectedDate) : null,
+            },
           }),
         });
 

@@ -322,7 +322,7 @@ export default function MyBookingsPage() {
                       </Typography>
 
                       <Typography variant="body2" gutterBottom>
-                        🕐 {formatBookingTime(booking.start_time)} - {formatBookingTime(booking.end_time)}
+                        🕐 {formatBookingTime(booking.start_time)} - {formatBookingTime(booking.end_time)} PT
                       </Typography>
 
                       <Typography variant="body2" gutterBottom>
@@ -423,7 +423,7 @@ export default function MyBookingsPage() {
             <Box>
               <Typography variant="body2" sx={{ mb: 1 }}>
                 <strong>Event:</strong> {selectedBooking.event_type} on {formatCalendarDate(selectedBooking.selected_date)} (
-                {formatBookingTime(selectedBooking.start_time)} – {formatBookingTime(selectedBooking.end_time)})
+                {formatBookingTime(selectedBooking.start_time)} – {formatBookingTime(selectedBooking.end_time)} PT)
               </Typography>
               <Typography variant="body2" sx={{ mb: 2 }}>
                 <strong>Rental Paid:</strong> ${selectedBooking.calculated_price.toFixed(2)} CAD

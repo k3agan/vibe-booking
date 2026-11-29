@@ -278,8 +278,13 @@ const addDaysToDateString = (dateOnly: string, days: number) => {
   return baseDate.toISOString().split('T')[0];
 };
 
-const getSelectedDateString = (selectedDate: string | Date) =>
-  typeof selectedDate === 'string' ? selectedDate : selectedDate.toISOString();
+const getSelectedDateString = (selectedDate: string | Date) => {
+  if (typeof selectedDate === 'string') return selectedDate;
+  const year = selectedDate.getFullYear();
+  const month = String(selectedDate.getMonth() + 1).padStart(2, '0');
+  const day = String(selectedDate.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
 
 export function getBookingWindowMinutes(bookingData: BookingTimeInput) {
   if (bookingData.bookingType === 'hourly') {
@@ -449,6 +454,6 @@ export function calculateEventTimes(bookingData: BookingTimeInput) {
   const endTimeStr = `${endDateOnly} ${endTime}:00`;
   const endDateTime = fromZonedTime(endTimeStr, VANCOUVER_TIMEZONE);
 
-  return { dateOnly, startDateTime, endDateTime, startTime, endTime, endDayOffset };
+  return { dateOnly, endDateOnly, startDateTime, endDateTime, startTime, endTime, endDayOffset };
 }
 
