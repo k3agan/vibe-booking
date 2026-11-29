@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { google } from 'googleapis';
-import { fromZonedTime, toZonedTime } from 'date-fns-tz';
 import { supabase } from '../../../../lib/supabase';
 import { deleteAccessCodesForBooking } from '../../../../lib/seam';
+import { extractVancouverDateAndTime } from '../../../../lib/date-display';
 
 // Initialize Google Calendar API
 const calendar = google.calendar({ version: 'v3' });
@@ -151,25 +151,30 @@ async function processCalendarEvent(event: any, bookings: any[]) {
     }
 
 
-    // Convert to Vancouver timezone
-    const vancouverTimezone = 'America/Vancouver';
-    const startDateVancouver = toZonedTime(new Date(startTime), vancouverTimezone);
-    const endDateVancouver = toZonedTime(new Date(endTime), vancouverTimezone);
+    // Extract Vancouver calendar date and wall-clock times independently of host TZ
+    const startVancouver = extractVancouverDateAndTime(startTime);
+    const endVancouver = extractVancouverDateAndTime(endTime);
+    if (!startVancouver || !endVancouver) {
+      console.log(`⏭️ Skipping event ${event.id} - unparseable start/end times`);
+      return;
+    }
 
-    const selectedDate = startDateVancouver.toISOString().split('T')[0];
-    const startTimeStr = startDateVancouver.toTimeString().split(' ')[0].substring(0, 5);
-    const endTimeStr = endDateVancouver.toTimeString().split(' ')[0].substring(0, 5);
+    const selectedDate = startVancouver.date;
+    const startTimeStr = startVancouver.timeHHMMSS;
+    const endTimeStr = endVancouver.timeHHMMSS;
 
     if (!matchingBooking) {
       console.log(`⏭️ No matching booking found for event ${event.id}`);
       return;
     }
 
-    // Check if the booking needs to be updated
-    const needsUpdate = 
+    const normalizeHHMM = (t?: string | null) => (t ?? '').trim().slice(0, 5);
+
+    // Check if the booking needs to be updated (compare HH:mm to avoid HH:mm vs HH:mm:ss drift)
+    const needsUpdate =
       matchingBooking.selected_date !== selectedDate ||
-      matchingBooking.start_time !== startTimeStr ||
-      matchingBooking.end_time !== endTimeStr;
+      normalizeHHMM(matchingBooking.start_time) !== startVancouver.timeHHMM ||
+      normalizeHHMM(matchingBooking.end_time) !== endVancouver.timeHHMM;
 
     if (!needsUpdate) {
       console.log(`✅ Booking ${matchingBooking.booking_ref} is already in sync`);

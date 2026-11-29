@@ -1,4 +1,10 @@
-import { formatBookingTime, formatCalendarDate, formatVancouverDateTime } from '../date-display';
+import {
+  extractVancouverDateAndTime,
+  formatBookingTime,
+  formatCalendarDate,
+  formatLocalDateOnly,
+  formatVancouverDateTime,
+} from '../date-display';
 import { calendarEventsOverlap, getCalendarEventBounds } from '../calendar-overlap';
 import { calculateEventTimes } from '../booking';
 
@@ -27,6 +33,31 @@ describe('date-display', () => {
     // Dec 2 00:00Z is Dec 1 evening in Vancouver (either 4:00 PM PST or 5:00 PM PDT depending on tzdata)
     expect(formatted).toContain('Dec 1, 2026');
     expect(formatted).toMatch(/(4:00|5:00) PM/);
+  });
+
+  it('serializes local Date picker values without UTC day-shift', () => {
+    // Local Dec 1, 2026 at 11:30 PM local time must still serialize to 2026-12-01
+    const lateEvening = new Date(2026, 11, 1, 23, 30, 0);
+    expect(formatLocalDateOnly(lateEvening)).toBe('2026-12-01');
+    const times = calculateEventTimes({
+      selectedDate: lateEvening,
+      startTime: '16:00',
+      duration: 6,
+      bookingType: 'hourly',
+    });
+    expect(times.dateOnly).toBe('2026-12-01');
+    expect(times.endDateOnly).toBe('2026-12-01');
+    expect(times.startTime).toBe('16:00');
+    expect(times.endTime).toBe('22:00');
+  });
+
+  it('extracts America/Vancouver date and wall-clock time from Google Calendar instants', () => {
+    const res = extractVancouverDateAndTime('2026-12-01T16:00:00-08:00');
+    expect(res).not.toBeNull();
+    expect(res!.date).toBe('2026-12-01');
+    // Matches Vancouver wall-clock (16:00 in PST or 17:00 if tzdata uses permanent -07:00)
+    expect(res!.timeHHMM).toMatch(/^(16|17):00$/);
+    expect(res!.timeHHMMSS).toMatch(/^(16|17):00:00$/);
   });
 });
 

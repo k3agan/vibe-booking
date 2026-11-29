@@ -91,3 +91,52 @@ export function formatVancouverDateTime(value: Date | string): string {
   if (Number.isNaN(d.getTime())) return String(value);
   return VANCOUVER_DATETIME_FORMATTER.format(d);
 }
+
+/**
+ * Serialize a browser/local `Date` picker value to a calendar `YYYY-MM-DD`
+ * string using its local year/month/day (never `toISOString().split('T')[0]`,
+ * which shifts ±1 day in non-UTC timezones when the time component crosses
+ * UTC midnight).
+ */
+export function formatLocalDateOnly(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Extract `America/Vancouver` calendar date (`YYYY-MM-DD`) and wall-clock time
+ * (`HH:mm:ss` and `HH:mm`) from an ISO instant (e.g. a Google Calendar webhook
+ * event's `start.dateTime`). Independent of the host server's timezone.
+ */
+export function extractVancouverDateAndTime(isoString: string): {
+  date: string;
+  timeHHMMSS: string;
+  timeHHMM: string;
+} | null {
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return null;
+
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Vancouver',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(d);
+
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '00';
+  const hour = String(Number(get('hour')) % 24).padStart(2, '0');
+  const minute = get('minute').padStart(2, '0');
+  const second = get('second').padStart(2, '0');
+
+  return {
+    date: `${get('year')}-${get('month').padStart(2, '0')}-${get('day').padStart(2, '0')}`,
+    timeHHMMSS: `${hour}:${minute}:${second}`,
+    timeHHMM: `${hour}:${minute}`,
+  };
+}

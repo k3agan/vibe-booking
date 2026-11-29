@@ -33,7 +33,7 @@ import {
   Error as ErrorIcon
 } from '@mui/icons-material';
 import { resolveBookingStripeAccount } from '@/lib/stripe-account-id';
-import { formatCalendarDate } from '@/lib/date-display';
+import { formatBookingTime, formatCalendarDate } from '@/lib/date-display';
 import { isValidRefundAmount } from '@/lib/refund-amount';
 
 interface Booking {
@@ -491,7 +491,7 @@ export default function AdminPage() {
                         <TableCell>
                           <Box>
                             <Typography variant="body2">
-                              {new Date(booking.eventDate).toLocaleDateString()}
+                              {formatCalendarDate(booking.eventDate, 'short')}
                             </Typography>
                             <Typography variant="caption" color="text.secondary">
                               {booking.eventTime}
@@ -594,7 +594,7 @@ export default function AdminPage() {
                               {formatCalendarDate(booking.selected_date, 'short')}
                             </Typography>
                             <Typography variant="caption" color="text.secondary">
-                              {booking.start_time} - {booking.end_time}
+                              {formatBookingTime(booking.start_time)} - {formatBookingTime(booking.end_time)} PT
                             </Typography>
                           </Box>
                         </TableCell>

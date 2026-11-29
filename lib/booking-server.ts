@@ -1,5 +1,5 @@
-import { BookingDataInput } from './booking';
-import { formatVancouverDateTime } from './date-display';
+import { BookingDataInput, calculateEventTimes } from './booking';
+import { formatBookingTime, formatCalendarDate } from './date-display';
 
 export async function createCalendarEventForBooking(
   bookingData: BookingDataInput,
@@ -41,6 +41,13 @@ export async function createCalendarEventForBooking(
     const calendarId = process.env.GOOGLE_CALENDAR_ID || 'capitolhillhallrent@gmail.com';
     const authClient = await auth.getClient();
 
+    const { dateOnly, endDateOnly, startTime, endTime } = calculateEventTimes(bookingData);
+    // Wall-clock local RFC3339 strings paired with explicit `timeZone: 'America/Vancouver'`
+    // let Google Calendar resolve the Vancouver offset directly so Node vs Google tzdata
+    // differences (e.g., B.C.'s permanent DST change) can never shift events by 1 hour.
+    const calendarStartDateTime = `${dateOnly}T${startTime}:00`;
+    const calendarEndDateTime = `${endDateOnly}T${endTime}:00`;
+
     const eventSummary = `${bookingData.eventType} - ${bookingData.name}`;
     const eventDescription = `
 Event Type: ${bookingData.eventType}
@@ -51,8 +58,8 @@ ${bookingData.specialRequirements ? `Special Requirements: ${bookingData.special
 
 Booking Details:
 - Duration: ${bookingData.bookingType === 'hourly' ? `${bookingData.duration} hours` : 'Full day'}
-- Start Time: ${formatVancouverDateTime(startDateTime)}
-- End Time: ${formatVancouverDateTime(endDateTime)}
+- Start Time: ${formatCalendarDate(dateOnly, 'short')}, ${formatBookingTime(startTime)} (Pacific Time)
+- End Time: ${formatCalendarDate(endDateOnly, 'short')}, ${formatBookingTime(endTime)} (Pacific Time)
     `.trim();
 
     const event = await calendar.events.insert({
@@ -62,11 +69,11 @@ Booking Details:
         summary: eventSummary,
         description: eventDescription,
         start: {
-          dateTime: startDateTime.toISOString(),
+          dateTime: calendarStartDateTime,
           timeZone: 'America/Vancouver',
         },
         end: {
-          dateTime: endDateTime.toISOString(),
+          dateTime: calendarEndDateTime,
           timeZone: 'America/Vancouver',
         },
         reminders: {
