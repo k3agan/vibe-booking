@@ -48,13 +48,19 @@ export class CancelBookingError extends Error {
 export interface CancelBookingOptions {
   /**
    * Amount to refund in CAD. `null` = remaining captured Stripe balance (admin
-   * default); `0` = no refund (deposit-decline policy). Deliberately required
-   * so no caller gets a full refund by omission.
+   * default); `0` = no refund (deposit-decline policy or secondary e-transfer
+   * handoff). Deliberately required so no caller gets a full refund by omission.
    */
   refundAmount: number | null;
   cancellationReason: string | null;
-  /** Recorded on the Stripe refund metadata, e.g. 'admin'. */
+  /** Recorded on the Stripe refund metadata, e.g. 'admin' or 'self-service'. */
   cancelledBy: string;
+  /**
+   * When a SECONDARY Stripe booking is cancelled with `refundAmount: 0`, pass
+   * the policy-eligible CAD amount here so the renter confirmation email states
+   * an Interac e-Transfer is on the way instead of "No refund has been issued".
+   */
+  pendingETransferRefundAmount?: number | null;
 }
 
 export interface CancelBookingResult {
@@ -315,6 +321,8 @@ export async function cancelBooking(booking: Booking, opts: CancelBookingOptions
         eventType: booking.event_type,
         refundAmount: actualRefundAmount,
         cancellationReason: opts.cancellationReason,
+        pendingETransferRefundAmount: opts.pendingETransferRefundAmount ?? null,
+        damageDepositReleased,
       },
       { idempotencyKey: `booking-cancelled:${bookingId}` }
     );

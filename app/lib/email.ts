@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { Resend } from 'resend';
 import { format, toZonedTime } from 'date-fns-tz';
+import { formatBookingTime, formatCalendarDate } from '../../lib/date-display';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
@@ -407,19 +408,12 @@ function generateReminderEmailHTML(bookingData: {
   organization?: string;
   accessCode?: string;
 }): string {
-  const vancouverTimezone = 'America/Vancouver';
   const lockPhotoSrc =
     getLockPhotoDataUrl() || 'https://caphillhall.ca/images/lock-photo-with-checkmark-icon.jpg';
-  
-  // Create dates in Vancouver timezone for proper display
-  const eventDate = format(new Date(bookingData.selectedDate), 'EEEE, MMMM d, yyyy', { timeZone: vancouverTimezone });
 
-  // Normalize times to support both HH:MM and HH:MM:SS inputs
-  const startTimeStr = bookingData.startTime.length === 5 ? `${bookingData.startTime}:00` : bookingData.startTime;
-  const endTimeStr = bookingData.endTime.length === 5 ? `${bookingData.endTime}:00` : bookingData.endTime;
-
-  const startTime = format(new Date(`2000-01-01T${startTimeStr}`), 'h:mm a', { timeZone: vancouverTimezone });
-  const endTime = format(new Date(`2000-01-01T${endTimeStr}`), 'h:mm a', { timeZone: vancouverTimezone });
+  const eventDate = formatCalendarDate(bookingData.selectedDate);
+  const startTime = formatBookingTime(bookingData.startTime);
+  const endTime = formatBookingTime(bookingData.endTime);
 
   return `
     <!DOCTYPE html>
@@ -619,17 +613,9 @@ function generateFollowUpEmailHTML(bookingData: {
   specialRequirements?: string;
   organization?: string;
 }): string {
-  const vancouverTimezone = 'America/Vancouver';
-  
-  // Create dates in Vancouver timezone for proper display
-  const eventDate = format(new Date(bookingData.selectedDate), 'EEEE, MMMM d, yyyy', { timeZone: vancouverTimezone });
-
-  // Normalize times to support both HH:MM and HH:MM:SS inputs
-  const startTimeStr = bookingData.startTime.length === 5 ? `${bookingData.startTime}:00` : bookingData.startTime;
-  const endTimeStr = bookingData.endTime.length === 5 ? `${bookingData.endTime}:00` : bookingData.endTime;
-
-  const startTime = format(new Date(`2000-01-01T${startTimeStr}`), 'h:mm a', { timeZone: vancouverTimezone });
-  const endTime   = format(new Date(`2000-01-01T${endTimeStr}`),   'h:mm a', { timeZone: vancouverTimezone });
+  const eventDate = formatCalendarDate(bookingData.selectedDate);
+  const startTime = formatBookingTime(bookingData.startTime);
+  const endTime = formatBookingTime(bookingData.endTime);
 
   return `
     <!DOCTYPE html>
@@ -788,10 +774,7 @@ function generateDamageDepositEmailHTML(data: {
   damageDepositAmount: number;
   eventType: string;
 }): string {
-  const vancouverTimezone = 'America/Vancouver';
-  
-  // Create date in Vancouver timezone for proper display
-  const eventDate = format(new Date(data.eventDate), 'EEEE, MMMM d, yyyy', { timeZone: vancouverTimezone });
+  const eventDate = formatCalendarDate(data.eventDate);
 
   return `
     <!DOCTYPE html>
@@ -1270,6 +1253,8 @@ export async function sendCancellationEmail(data: {
   eventType: string;
   refundAmount: number | null;
   cancellationReason?: string | null;
+  pendingETransferRefundAmount?: number | null;
+  damageDepositReleased?: boolean;
 }, options: { idempotencyKey?: string } = {}) {
   try {
     const adminEmail = 'info@caphillhall.ca';
@@ -1298,21 +1283,36 @@ function generateCancellationEmailHTML(data: {
   eventType: string;
   refundAmount: number | null;
   cancellationReason?: string | null;
+  pendingETransferRefundAmount?: number | null;
+  damageDepositReleased?: boolean;
 }): string {
-  const vancouverTimezone = 'America/Vancouver';
-  const eventDateFormatted = format(new Date(data.eventDate), 'EEEE, MMMM d, yyyy', { timeZone: vancouverTimezone });
+  const eventDateFormatted = formatCalendarDate(data.eventDate);
 
-  const refundLine = data.refundAmount != null && data.refundAmount > 0
-    ? `<div class="refund-box">
+  let refundLine: string;
+  if (data.refundAmount != null && data.refundAmount > 0) {
+    refundLine = `<div class="refund-box">
         <p style="margin: 0; font-size: 16px;">💳 A refund of <strong>$${data.refundAmount.toFixed(2)} CAD</strong> has been issued to your original payment method.</p>
         <p style="margin: 8px 0 0; font-size: 13px; color: #555;">Please allow 5–10 business days for the refund to appear depending on your bank.</p>
-       </div>`
-    : `<div class="refund-box" style="border-left-color: #888; background-color: #f5f5f5;">
+       </div>`;
+  } else if (data.pendingETransferRefundAmount != null && data.pendingETransferRefundAmount > 0) {
+    refundLine = `<div class="refund-box">
+        <p style="margin: 0; font-size: 16px;">💸 Your refund of <strong>$${data.pendingETransferRefundAmount.toFixed(2)} CAD</strong> will be sent via <strong>Interac e-Transfer</strong> to <strong>${escapeHtml(data.customerEmail)}</strong>.</p>
+        <p style="margin: 8px 0 0; font-size: 13px; color: #555;">Our volunteer treasurer will send this within 2–3 business days. If you prefer a different e-Transfer email, reply to info@caphillhall.ca.</p>
+       </div>`;
+  } else {
+    refundLine = `<div class="refund-box" style="border-left-color: #888; background-color: #f5f5f5;">
         <p style="margin: 0; font-size: 16px; color: #555;">No refund has been issued for this booking.</p>
        </div>`;
+  }
+
+  const depositLine = data.damageDepositReleased
+    ? `<div class="info-box" style="border-left-color: #2e7d32;">
+        <p style="margin: 0;">🔓 Your damage deposit hold has been released.</p>
+       </div>`
+    : '';
 
   const reasonLine = data.cancellationReason
-    ? `<div class="info-box"><p style="margin: 0;"><strong>Reason:</strong> ${data.cancellationReason.replace(/[<>&"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c] ?? c))}</p></div>`
+    ? `<div class="info-box"><p style="margin: 0;"><strong>Reason:</strong> ${escapeHtml(data.cancellationReason)}</p></div>`
     : '';
 
   return `
@@ -1360,6 +1360,7 @@ function generateCancellationEmailHTML(data: {
 
         ${reasonLine}
         ${refundLine}
+        ${depositLine}
 
         <p>If you have any questions, please contact us at <strong>info@caphillhall.ca</strong> or <strong>(604) 500-9505</strong>.</p>
 
@@ -1433,6 +1434,74 @@ export async function sendAdminAlertEmail(alert: {
     return { success: true };
   } catch (error) {
     console.error(`❌ Failed to send admin alert "${alert.subject}":`, error);
+    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+  }
+}
+
+// ─── Self-Service Cancellation Verification Code ────────────────────────────
+
+export async function sendSelfCancelVerificationEmail(data: {
+  customerName: string;
+  customerEmail: string;
+  bookingRef: string;
+  eventDate: string;
+  startTime: string;
+  endTime: string;
+  code: string;
+  refundAmount: number;
+  cancellationFee: number;
+  refundRail: 'stripe' | 'etransfer' | 'none';
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const eventDateFormatted = formatCalendarDate(data.eventDate);
+    const startFormatted = formatBookingTime(data.startTime);
+    const endFormatted = formatBookingTime(data.endTime);
+
+    let refundNote = 'No refund applies under our cancellation policy.';
+    if (data.refundAmount > 0 && data.refundRail === 'stripe') {
+      refundNote = `Expected refund: <strong>$${data.refundAmount.toFixed(2)} CAD</strong> back to your original payment method${data.cancellationFee > 0 ? ` (after $${data.cancellationFee.toFixed(2)} CAD cancellation fee)` : ''}.`;
+    } else if (data.refundAmount > 0 && data.refundRail === 'etransfer') {
+      refundNote = `Expected refund: <strong>$${data.refundAmount.toFixed(2)} CAD</strong> via Interac e-Transfer to ${escapeHtml(data.customerEmail)}${data.cancellationFee > 0 ? ` (after $${data.cancellationFee.toFixed(2)} CAD cancellation fee)` : ''}.`;
+    }
+
+    const html = `
+      <!DOCTYPE html>
+      <html>
+      <head><meta charset="utf-8"><title>Cancellation Verification Code – Capitol Hill Hall</title></head>
+      <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+        <div style="background-color: #2c5aa0; color: white; padding: 20px; text-align: center; border-radius: 8px 8px 0 0;">
+          <h1 style="margin: 0; font-size: 22px;">Verification Code to Cancel Booking</h1>
+        </div>
+        <div style="background-color: #f9f9f9; padding: 28px; border-radius: 0 0 8px 8px;">
+          <p>Hello ${escapeHtml(data.customerName)},</p>
+          <p>Enter this 6-digit verification code on <strong>caphillhall.ca/my-bookings</strong> to confirm cancelling your booking:</p>
+          <div style="background-color: #fff; border: 2px solid #2c5aa0; border-radius: 8px; padding: 18px; text-align: center; margin: 20px 0;">
+            <span style="font-size: 32px; font-weight: bold; letter-spacing: 8px; color: #2c5aa0;">${escapeHtml(data.code)}</span>
+          </div>
+          <p style="font-size: 13px; color: #666; text-align: center;">This code expires in 15 minutes.</p>
+          <div style="background-color: #fff; padding: 16px; border-radius: 8px; margin: 20px 0; border-left: 4px solid #c62828;">
+            <p style="margin: 4px 0;"><strong>Booking Reference:</strong> ${escapeHtml(data.bookingRef)}</p>
+            <p style="margin: 4px 0;"><strong>Date:</strong> ${escapeHtml(eventDateFormatted)}</p>
+            <p style="margin: 4px 0;"><strong>Time:</strong> ${escapeHtml(startFormatted)} – ${escapeHtml(endFormatted)}</p>
+            <p style="margin: 8px 0 0;">${refundNote}</p>
+          </div>
+          <p style="font-size: 13px; color: #666;">If you did not request this cancellation, you can safely ignore this email — your booking remains confirmed.</p>
+          <p style="font-size: 13px; color: #666;">Questions? Contact us at <strong>info@caphillhall.ca</strong>.</p>
+        </div>
+      </body>
+      </html>
+    `;
+
+    const { error } = await resend.emails.send({
+      from: 'Capitol Hill Hall <info@caphillhall.ca>',
+      to: [data.customerEmail],
+      subject: `Your cancellation verification code: ${data.code} (${data.bookingRef})`,
+      html,
+    });
+    if (error) throw new Error(error.message);
+    return { success: true };
+  } catch (error) {
+    console.error('Error sending self-cancel verification email:', error);
     return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
   }
 }

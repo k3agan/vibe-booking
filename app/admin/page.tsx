@@ -33,6 +33,7 @@ import {
   Error as ErrorIcon
 } from '@mui/icons-material';
 import { resolveBookingStripeAccount } from '@/lib/stripe-account-id';
+import { formatCalendarDate } from '@/lib/date-display';
 import { isValidRefundAmount } from '@/lib/refund-amount';
 
 interface Booking {
@@ -590,7 +591,7 @@ export default function AdminPage() {
                         <TableCell>
                           <Box>
                             <Typography variant="body2">
-                              {new Date(booking.selected_date).toLocaleDateString()}
+                              {formatCalendarDate(booking.selected_date, 'short')}
                             </Typography>
                             <Typography variant="caption" color="text.secondary">
                               {booking.start_time} - {booking.end_time}
@@ -638,7 +639,7 @@ export default function AdminPage() {
               <DialogContentText sx={{ mb: 2 }}>
                 You are about to cancel booking <strong>{cancelDialog.booking.booking_ref}</strong> for{' '}
                 <strong>{cancelDialog.booking.customer_name}</strong> ({cancelDialog.booking.event_type} on{' '}
-                {new Date(cancelDialog.booking.selected_date).toLocaleDateString()}).
+                {formatCalendarDate(cancelDialog.booking.selected_date, 'short')}).
               </DialogContentText>
 
               <TextField

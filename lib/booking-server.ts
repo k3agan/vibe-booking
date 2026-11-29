@@ -1,4 +1,5 @@
 import { BookingDataInput } from './booking';
+import { formatVancouverDateTime } from './date-display';
 
 export async function createCalendarEventForBooking(
   bookingData: BookingDataInput,
@@ -50,8 +51,8 @@ ${bookingData.specialRequirements ? `Special Requirements: ${bookingData.special
 
 Booking Details:
 - Duration: ${bookingData.bookingType === 'hourly' ? `${bookingData.duration} hours` : 'Full day'}
-- Start Time: ${new Date(startDateTime.toISOString()).toLocaleString()}
-- End Time: ${new Date(endDateTime.toISOString()).toLocaleString()}
+- Start Time: ${formatVancouverDateTime(startDateTime)}
+- End Time: ${formatVancouverDateTime(endDateTime)}
     `.trim();
 
     const event = await calendar.events.insert({

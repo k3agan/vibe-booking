@@ -1,6 +1,7 @@
- import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { google } from 'googleapis';
 import { calculateEventTimes, validateNewBookingTimes } from '@/lib/booking';
+import { calendarEventsOverlap, getCalendarEventBounds } from '@/lib/calendar-overlap';
 
 // Initialize Google Calendar API
 const calendar = google.calendar({ version: 'v3' });
@@ -68,26 +69,26 @@ export async function POST(request: NextRequest) {
 
     const authClient = await auth.getClient();
 
-    // Check for conflicts
+    // Widen the calendar fetch by ±24h so all-day holiday/closure events are
+    // never dropped by Google Calendar timezone boundary filtering, then check
+    // exact overlap in America/Vancouver time below.
+    const ONE_DAY_MS = 24 * 60 * 60 * 1000;
     const response = await calendar.events.list({
       auth: authClient as any,
       calendarId,
-      timeMin: startDateTime.toISOString(),
-      timeMax: endDateTime.toISOString(),
+      timeMin: new Date(startDateTime.getTime() - ONE_DAY_MS).toISOString(),
+      timeMax: new Date(endDateTime.getTime() + ONE_DAY_MS).toISOString(),
       singleEvents: true,
       orderBy: 'startTime',
     });
 
-    const conflictingEvents = response.data.items || [];
-
-    // Check if there are any conflicts
-    const hasConflict = conflictingEvents.some(event => {
-      const eventStart = new Date(event.start?.dateTime || event.start?.date || '');
-      const eventEnd = new Date(event.end?.dateTime || event.end?.date || '');
-      
-      // Check if events overlap
-      return (eventStart < endDateTime && eventEnd > startDateTime);
+    const candidateEvents = response.data.items || [];
+    const conflictingEvents = candidateEvents.filter((event) => {
+      const bounds = getCalendarEventBounds(event);
+      if (!bounds) return false;
+      return bounds.start < endDateTime && bounds.end > startDateTime;
     });
+    const hasConflict = calendarEventsOverlap(conflictingEvents, startDateTime, endDateTime);
 
     return NextResponse.json({
       available: !hasConflict,
