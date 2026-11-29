@@ -8,6 +8,7 @@ import {
 } from '../../../lib/booking';
 import { createCalendarEventForBooking } from '../../../lib/booking-server';
 import { validateAndConsumeDiscountCode } from '../../../lib/discount-codes';
+import { isValidEmailAddress } from '../../../lib/email-validation';
 
 const FRIEND_CODE_REGEX = /(friend|discount)\s*code\s*[:#]\s*([a-z0-9_-]+)/i;
 
@@ -33,6 +34,10 @@ export async function POST(request: NextRequest) {
 
     if (!bookingData.name || !bookingData.email || !bookingData.phone || !bookingData.eventType) {
       return NextResponse.json({ error: 'Missing required booking fields' }, { status: 400 });
+    }
+
+    if (!isValidEmailAddress(bookingData.email)) {
+      return NextResponse.json({ error: 'Please enter a valid email address (e.g., name@example.com).' }, { status: 400 });
     }
 
     const timeValidation = validateNewBookingTimes(bookingData);

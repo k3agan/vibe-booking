@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import Stripe from 'stripe';
 import { getStripeApiKey } from '@/lib/api-key-rotation';
 import { calculateBookingPriceWithSurcharges, validateNewBookingTimes } from '@/lib/booking';
+import { isValidEmailAddress } from '@/lib/email-validation';
 
 const stripe = new Stripe(getStripeApiKey(), {
   apiVersion: '2025-08-27.basil',
@@ -20,6 +21,13 @@ export async function POST(request: NextRequest) {
     }
 
     const { amount, bookingData } = await request.json();
+
+    if (!isValidEmailAddress(bookingData?.email)) {
+      return NextResponse.json(
+        { error: 'Please enter a valid email address (e.g., name@example.com).' },
+        { status: 400 }
+      );
+    }
 
     const timeValidation = validateNewBookingTimes(bookingData);
     if (!timeValidation.valid) {

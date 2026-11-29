@@ -1505,3 +1505,185 @@ export async function sendSelfCancelVerificationEmail(data: {
     return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
   }
 }
+
+// ─── Self-Service Modify Verification Code ──────────────────────────────────
+
+export async function sendSelfModifyVerificationEmail(data: {
+  customerName: string;
+  customerEmail: string;
+  bookingRef: string;
+  oldDate: string;
+  oldStartTime: string;
+  oldEndTime: string;
+  newDate: string;
+  newStartTime: string;
+  newEndTime: string;
+  code: string;
+  chargeAmount: number;
+  refundAmount: number;
+  refundFrozen: boolean;
+  refundRail: 'stripe' | 'etransfer' | 'none';
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    let priceNote = 'No additional payment or refund applies.';
+    if (data.chargeAmount > 0) {
+      priceNote = `Additional payment due: <strong>$${data.chargeAmount.toFixed(2)} CAD</strong>.`;
+    } else if (data.refundAmount > 0 && data.refundRail === 'stripe') {
+      priceNote = `Refund to original card: <strong>$${data.refundAmount.toFixed(2)} CAD</strong>.`;
+    } else if (data.refundAmount > 0 && data.refundRail === 'etransfer') {
+      priceNote = `Refund via Interac e-Transfer to ${escapeHtml(data.customerEmail)}: <strong>$${data.refundAmount.toFixed(2)} CAD</strong>.`;
+    } else if (data.refundFrozen) {
+      priceNote = 'No refund applies for price reductions within 21 days of the original event date.';
+    }
+
+    const html = `
+      <!DOCTYPE html>
+      <html>
+      <head><meta charset="utf-8"><title>Modification Verification Code – Capitol Hill Hall</title></head>
+      <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+        <div style="background-color: #2c5aa0; color: white; padding: 20px; text-align: center; border-radius: 8px 8px 0 0;">
+          <h1 style="margin: 0; font-size: 22px;">Verification Code to Modify Booking</h1>
+        </div>
+        <div style="background-color: #f9f9f9; padding: 28px; border-radius: 0 0 8px 8px;">
+          <p>Hello ${escapeHtml(data.customerName)},</p>
+          <p>Enter this 6-digit code on <strong>caphillhall.ca/my-bookings</strong> to confirm updating booking <strong>${escapeHtml(data.bookingRef)}</strong>:</p>
+          <div style="background-color: #fff; border: 2px solid #2c5aa0; border-radius: 8px; padding: 18px; text-align: center; margin: 20px 0;">
+            <span style="font-size: 32px; font-weight: bold; letter-spacing: 8px; color: #2c5aa0;">${escapeHtml(data.code)}</span>
+          </div>
+          <p style="font-size: 13px; color: #666; text-align: center;">This code expires in 15 minutes.</p>
+          <div style="background-color: #fff; padding: 16px; border-radius: 8px; margin: 20px 0; border-left: 4px solid #2c5aa0;">
+            <p style="margin: 4px 0;"><strong>Previous:</strong> ${escapeHtml(formatCalendarDate(data.oldDate))} · ${escapeHtml(formatBookingTime(data.oldStartTime))} – ${escapeHtml(formatBookingTime(data.oldEndTime))} PT</p>
+            <p style="margin: 4px 0;"><strong>New:</strong> ${escapeHtml(formatCalendarDate(data.newDate))} · ${escapeHtml(formatBookingTime(data.newStartTime))} – ${escapeHtml(formatBookingTime(data.newEndTime))} PT</p>
+            <p style="margin: 8px 0 0;">${priceNote}</p>
+          </div>
+          <p style="font-size: 13px; color: #666;">If you did not request this change, ignore this email — your booking remains unchanged.</p>
+        </div>
+      </body>
+      </html>
+    `;
+
+    const { error } = await resend.emails.send({
+      from: 'Capitol Hill Hall <info@caphillhall.ca>',
+      to: [data.customerEmail],
+      subject: `Your booking modification code: ${data.code} (${data.bookingRef})`,
+      html,
+    });
+    if (error) throw new Error(error.message);
+    return { success: true };
+  } catch (error) {
+    console.error('Error sending self-modify verification email:', error);
+    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+  }
+}
+
+// ─── Booking Modified Confirmation Email ────────────────────────────────────
+
+export async function sendBookingModifiedEmail(data: {
+  customerName: string;
+  customerEmail: string;
+  bookingRef: string;
+  newDate: string;
+  newStartTime: string;
+  newEndTime: string;
+  newPrice: number;
+  chargedAmount?: number;
+  refundedAmount?: number;
+  pendingETransferAmount?: number;
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    let billingNote = '';
+    if (data.chargedAmount && data.chargedAmount > 0) {
+      billingNote = `<p style="margin: 8px 0 0;">💳 Additional payment charged: <strong>$${data.chargedAmount.toFixed(2)} CAD</strong>.</p>`;
+    } else if (data.refundedAmount && data.refundedAmount > 0) {
+      billingNote = `<p style="margin: 8px 0 0;">💳 Refund issued to original card: <strong>$${data.refundedAmount.toFixed(2)} CAD</strong> (5–10 business days).</p>`;
+    } else if (data.pendingETransferAmount && data.pendingETransferAmount > 0) {
+      billingNote = `<p style="margin: 8px 0 0;">💸 Refund of <strong>$${data.pendingETransferAmount.toFixed(2)} CAD</strong> will be sent via Interac e-Transfer to ${escapeHtml(data.customerEmail)} within 2–3 business days.</p>`;
+    }
+
+    const html = `
+      <!DOCTYPE html>
+      <html>
+      <head><meta charset="utf-8"><title>Booking Updated – Capitol Hill Hall</title></head>
+      <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+        <div style="background-color: #2e7d32; color: white; padding: 20px; text-align: center; border-radius: 8px 8px 0 0;">
+          <h1 style="margin: 0; font-size: 22px;">✅ Booking Updated</h1>
+        </div>
+        <div style="background-color: #f9f9f9; padding: 28px; border-radius: 0 0 8px 8px;">
+          <p>Hello ${escapeHtml(data.customerName)},</p>
+          <p>Your Capitol Hill Hall booking has been updated:</p>
+          <div style="background-color: #fff; padding: 16px; border-radius: 8px; margin: 20px 0; border-left: 4px solid #2e7d32;">
+            <p style="margin: 4px 0;"><strong>Booking Reference:</strong> ${escapeHtml(data.bookingRef)}</p>
+            <p style="margin: 4px 0;"><strong>New Date:</strong> ${escapeHtml(formatCalendarDate(data.newDate))}</p>
+            <p style="margin: 4px 0;"><strong>New Time:</strong> ${escapeHtml(formatBookingTime(data.newStartTime))} – ${escapeHtml(formatBookingTime(data.newEndTime))} PT</p>
+            <p style="margin: 4px 0;"><strong>Updated Total:</strong> $${data.newPrice.toFixed(2)} CAD</p>
+            ${billingNote}
+          </div>
+          <p>Your calendar slot has been updated, and a fresh door access code will be emailed 1–2 days before your event.</p>
+          <p>Manage your booking anytime at <a href="https://caphillhall.ca/my-bookings">caphillhall.ca/my-bookings</a>.</p>
+        </div>
+      </body>
+      </html>
+    `;
+
+    const { error } = await resend.emails.send({
+      from: 'Capitol Hill Hall <info@caphillhall.ca>',
+      to: [data.customerEmail, 'info@caphillhall.ca'],
+      subject: `Booking Updated – ${data.bookingRef}`,
+      html,
+    });
+    if (error) throw new Error(error.message);
+    return { success: true };
+  } catch (error) {
+    console.error('Error sending booking modified email:', error);
+    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+  }
+}
+
+// ─── Damage Deposit Declined — 24-Hour Card Update Grace Email ───────────────
+
+export async function sendDepositDeclinedGraceEmail(data: {
+  customerName: string;
+  customerEmail: string;
+  bookingRef: string;
+  eventDate: string;
+  depositAmount: number;
+  updateUrl: string;
+}, options: { idempotencyKey?: string } = {}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const html = `
+      <!DOCTYPE html>
+      <html>
+      <head><meta charset="utf-8"><title>Action Required: Update Card for Damage Deposit – Capitol Hill Hall</title></head>
+      <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px;">
+        <div style="background-color: #ed6c02; color: white; padding: 20px; text-align: center; border-radius: 8px 8px 0 0;">
+          <h1 style="margin: 0; font-size: 22px;">⚠️ Action Required Within 24 Hours</h1>
+        </div>
+        <div style="background-color: #f9f9f9; padding: 28px; border-radius: 0 0 8px 8px;">
+          <p>Hello ${escapeHtml(data.customerName)},</p>
+          <p>We attempted to place the temporary <strong>$${data.depositAmount.toFixed(2)} CAD</strong> damage deposit hold (not a charge) for your upcoming booking on <strong>${escapeHtml(formatCalendarDate(data.eventDate))}</strong> (ref: <strong>${escapeHtml(data.bookingRef)}</strong>), and your card on file was declined.</p>
+          <p><strong>Please update your payment method within 24 hours</strong> so we can place the hold and keep your booking confirmed. If the hold cannot be authorized within 24 hours, our system will automatically cancel the booking with no refund per our rental agreement.</p>
+          <div style="text-align: center; margin: 24px 0;">
+            <a href="${escapeHtml(data.updateUrl)}" style="background-color: #2c5aa0; color: white; padding: 14px 28px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">Update Card &amp; Retry Deposit Hold</a>
+          </div>
+          <p style="font-size: 13px; color: #666;">This secure link expires in 24 hours. Questions? Email <strong>info@caphillhall.ca</strong>.</p>
+        </div>
+      </body>
+      </html>
+    `;
+
+    const { error } = await resend.emails.send(
+      {
+        from: 'Capitol Hill Hall <info@caphillhall.ca>',
+        to: [data.customerEmail],
+        subject: `⚠️ Action Required (24h): Update Card for Booking ${data.bookingRef}`,
+        html,
+      },
+      options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : undefined
+    );
+    if (error) throw new Error(error.message);
+    return { success: true };
+  } catch (error) {
+    console.error('Error sending deposit declined grace email:', error);
+    return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+  }
+}

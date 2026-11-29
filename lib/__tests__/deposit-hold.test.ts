@@ -29,13 +29,18 @@ jest.mock('../../app/lib/email', () => ({
   alertDetailsTable: jest.fn(() => '<table></table>'),
   sendAdminAlertEmail: jest.fn().mockResolvedValue({ success: true }),
   sendDamageDepositAuthNotification: jest.fn().mockResolvedValue({ success: true }),
+  sendDepositDeclinedGraceEmail: jest.fn().mockResolvedValue({ success: true }),
 }));
 
 import * as db from '../database';
 import { createStripeClient, stripeSecretKeyFor } from '../stripe-accounts';
 import { cancelBooking, CancelBookingError } from '../cancel-booking';
-import { sendAdminAlertEmail, sendDamageDepositAuthNotification } from '../../app/lib/email';
-import { processDepositHold } from '../deposit-hold';
+import {
+  sendAdminAlertEmail,
+  sendDamageDepositAuthNotification,
+  sendDepositDeclinedGraceEmail,
+} from '../../app/lib/email';
+import { DEPOSIT_GRACE_PREFIX, processDepositHold } from '../deposit-hold';
 
 const m = <T extends (...args: never[]) => unknown>(fn: T) => fn as unknown as jest.Mock;
 
@@ -90,7 +95,7 @@ const ORIGINAL_ENV = process.env;
 
 beforeEach(() => {
   jest.clearAllMocks();
-  process.env = { ...ORIGINAL_ENV };
+  process.env = { ...ORIGINAL_ENV, SELF_CANCEL_SECRET: 'test-deposit-grace-secret' };
   delete process.env.DEPOSIT_DECLINE_AUTOCANCEL;
   stripe = fakeStripe('cus_PRIMARY');
   other = fakeStripe('cus_SECONDARY');
@@ -176,11 +181,58 @@ describe('successful hold', () => {
   });
 });
 
-describe('renter decline → cancel, no refund', () => {
-  it('cancels the booking with refundAmount 0, cancels the failed PI, alerts admins', async () => {
+describe('24-hour card-update grace window on first decline', () => {
+  it('sends a 24h self-service card update link instead of cancelling on first decline when event > today', async () => {
     stripe.paymentIntents.create.mockRejectedValue(declineError());
 
     const r = await processDepositHold(makeBooking(), ctx);
+
+    expect(r.outcome).toBe('declined_grace_notified');
+    expect(r.code).toBe('insufficient_funds');
+    expect(stripe.paymentIntents.cancel).toHaveBeenCalledWith('pi_dep_1');
+    expect(cancelBooking).not.toHaveBeenCalled();
+    expect(db.recordDamageDepositAttempt).toHaveBeenCalledWith(
+      'booking-1',
+      expect.stringContaining(`${DEPOSIT_GRACE_PREFIX}2026-10-31 | RENTER_DECLINE insufficient_funds`),
+      'PRIMARY'
+    );
+    expect(sendDepositDeclinedGraceEmail).toHaveBeenCalledTimes(1);
+    const gracePayload = m(sendDepositDeclinedGraceEmail).mock.calls[0][0];
+    expect(gracePayload.updateUrl).toMatch(/^https:\/\/www\.caphillhall\.ca\/my-bookings\?updateCard=/);
+    expect(sendAdminAlertEmail).toHaveBeenCalledTimes(1);
+    expect(m(sendAdminAlertEmail).mock.calls[0][0].subject).toMatch(/24h card-update grace/);
+  });
+
+  it('cancels immediately on event day (no 24h window left)', async () => {
+    const sameDayBooking = makeBooking({ selected_date: '2026-10-31' });
+    m(db.claimDamageDepositAttempt).mockResolvedValue({ state: 'claimed', booking: sameDayBooking });
+    stripe.paymentIntents.create.mockRejectedValue(declineError());
+
+    const r = await processDepositHold(sameDayBooking, ctx);
+
+    expect(r.outcome).toBe('declined_cancelled');
+    expect(sendDepositDeclinedGraceEmail).not.toHaveBeenCalled();
+    expect(cancelBooking).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('renter decline after grace window → cancel, no refund', () => {
+  const afterGraceBooking = () =>
+    makeBooking({
+      damage_deposit_last_error: `${DEPOSIT_GRACE_PREFIX}2026-10-30 | RENTER_DECLINE insufficient_funds`,
+    });
+
+  beforeEach(() => {
+    m(db.claimDamageDepositAttempt).mockImplementation(async () => ({
+      state: 'claimed',
+      booking: afterGraceBooking(),
+    }));
+  });
+
+  it('cancels the booking with refundAmount 0, cancels the failed PI, alerts admins', async () => {
+    stripe.paymentIntents.create.mockRejectedValue(declineError());
+
+    const r = await processDepositHold(afterGraceBooking(), ctx);
 
     expect(r.outcome).toBe('declined_cancelled');
     expect(r.code).toBe('insufficient_funds');
@@ -208,7 +260,7 @@ describe('renter decline → cancel, no refund', () => {
       status: 'requires_payment_method',
       last_payment_error: { type: 'card_error', code: 'expired_card', message: 'Your card has expired.' },
     });
-    const r = await processDepositHold(makeBooking(), ctx);
+    const r = await processDepositHold(afterGraceBooking(), ctx);
     expect(r.outcome).toBe('declined_cancelled');
     expect(m(cancelBooking).mock.calls[0][1].refundAmount).toBe(0);
   });
@@ -216,7 +268,7 @@ describe('renter decline → cancel, no refund', () => {
   it('kill switch DEPOSIT_DECLINE_AUTOCANCEL=false → alert only, no cancellation', async () => {
     process.env.DEPOSIT_DECLINE_AUTOCANCEL = 'false';
     stripe.paymentIntents.create.mockRejectedValue(declineError());
-    const r = await processDepositHold(makeBooking(), ctx);
+    const r = await processDepositHold(afterGraceBooking(), ctx);
     expect(r.outcome).toBe('declined_autocancel_off');
     expect(cancelBooking).not.toHaveBeenCalled();
     expect(m(sendAdminAlertEmail).mock.calls[0][0].subject).toMatch(/auto-cancel is OFF/);
@@ -225,7 +277,7 @@ describe('renter decline → cancel, no refund', () => {
   it('alerts admins if cancellation itself fails', async () => {
     stripe.paymentIntents.create.mockRejectedValue(declineError());
     m(cancelBooking).mockRejectedValue(new Error('db down'));
-    const r = await processDepositHold(makeBooking(), ctx);
+    const r = await processDepositHold(afterGraceBooking(), ctx);
     expect(r.outcome).toBe('declined_cancel_failed');
     expect(m(sendAdminAlertEmail).mock.calls[0][0].subject).toMatch(/auto-cancel FAILED/);
   });
@@ -233,7 +285,7 @@ describe('renter decline → cancel, no refund', () => {
   it('a concurrent cancellation is a no-op, not an error', async () => {
     stripe.paymentIntents.create.mockRejectedValue(declineError());
     m(cancelBooking).mockRejectedValue(new CancelBookingError('Booking is already cancelled', 400));
-    const r = await processDepositHold(makeBooking(), ctx);
+    const r = await processDepositHold(afterGraceBooking(), ctx);
     expect(r.outcome).toBe('skipped');
     expect(sendAdminAlertEmail).not.toHaveBeenCalled();
   });
@@ -313,13 +365,17 @@ describe('account fallback', () => {
     expect(cancelBooking).not.toHaveBeenCalled();
   });
 
-  it('owner account API error, other account card_error decline → RENTER_DECLINE → cancel, no refund', async () => {
+  it('owner account API error, other account card_error decline → RENTER_DECLINE → cancel after grace, no refund', async () => {
+    const afterGrace = makeBooking({
+      damage_deposit_last_error: `${DEPOSIT_GRACE_PREFIX}2026-10-30 | RENTER_DECLINE insufficient_funds`,
+    });
+    m(db.claimDamageDepositAttempt).mockResolvedValue({ state: 'claimed', booking: afterGrace });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     stripe.paymentIntents.create.mockRejectedValue(new Stripe.errors.StripeAPIError({ type: 'api_error', message: 'boom' } as any));
     other.paymentMethods.retrieve.mockResolvedValue({ id: 'pm', customer: null });
     other.paymentIntents.create.mockRejectedValue(declineError());
 
-    const r = await processDepositHold(makeBooking(), ctx);
+    const r = await processDepositHold(afterGrace, ctx);
 
     expect(r).toMatchObject({ outcome: 'declined_cancelled', stripe_account: 'SECONDARY', code: 'insufficient_funds' });
     expect(m(cancelBooking).mock.calls[0][1].refundAmount).toBe(0);

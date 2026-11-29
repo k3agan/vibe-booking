@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { loadStripe } from '@stripe/stripe-js';
 import { formatLocalDateOnly } from '@/lib/date-display';
+import { isValidEmailAddress } from '@/lib/email-validation';
 import {
   Elements,
   CardElement,
@@ -484,6 +485,11 @@ export default function BookNowPage() {
       alert('Please fill in all required fields');
       return;
     }
+
+    if (!isValidEmailAddress(formData.email)) {
+      alert('Please enter a valid email address including the domain (e.g., name@example.com)');
+      return;
+    }
     
     // For hourly bookings, start time is required
     if (formData.bookingType === 'hourly' && !formData.startTime) {
@@ -708,6 +714,12 @@ export default function BookNowPage() {
                       type="email"
                       value={formData.email}
                       onChange={(e) => handleInputChange('email', e.target.value)}
+                      error={formData.email.trim().length > 0 && !isValidEmailAddress(formData.email)}
+                      helperText={
+                        formData.email.trim().length > 0 && !isValidEmailAddress(formData.email)
+                          ? 'Please enter a complete email address (e.g., name@example.com)'
+                          : 'Confirmation and door access codes will be sent here'
+                      }
                       required
                     />
                   </Grid>
